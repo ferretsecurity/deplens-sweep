@@ -85,20 +85,3 @@ func performReview(ctx context.Context, cfg Config, checkout string, result *Out
 	}
 	result.Review = &saved.ReviewOutcome
 }
-
-func processReusedReview(ctx context.Context, cfg Config, c Connection, result Outcome, work, askpass string) (Outcome, error) {
-	ctx, cancel := context.WithTimeout(ctx, cfg.Timeout)
-	defer cancel()
-	checkout := filepath.Join(work, "checkout-"+newID())
-	cfg.progress("%s: cloning %s for review of saved scan", c.Name, result.Path)
-	if err := acquire(ctx, c, result.Repository, checkout, askpass); err != nil {
-		result.Review = &ReviewOutcome{Status: "failed", Error: err.Error()}
-	} else {
-		performReview(ctx, cfg, checkout, &result)
-	}
-	if err := os.RemoveAll(checkout); err != nil {
-		result.Review = &ReviewOutcome{Status: "failed", Error: "cannot remove temporary review checkout"}
-		return result, errors.New("cannot remove temporary review checkout")
-	}
-	return result, nil
-}
