@@ -112,7 +112,9 @@ func TestLiveGitLabDiscovery(t *testing.T) {
 		}
 	}
 	expected := map[string]bool{}
-	err := gitlabList(ctx, c, "groups/"+url.PathEscape(group)+"/projects?include_subgroups=true&with_shared=false&per_page=100", func(p gitlabProject) {
+	err := gitlabList(ctx, c, "groups/"+url.PathEscape(group)+"/projects?include_subgroups=true&with_shared=false&per_page=100", func(previousStatus, status int) bool {
+		return previousStatus == http.StatusInternalServerError && status == http.StatusInternalServerError
+	}, func(p gitlabProject) {
 		if !p.Archived && p.Fork == nil {
 			expected[strconv.FormatInt(p.ID, 10)] = true
 		}

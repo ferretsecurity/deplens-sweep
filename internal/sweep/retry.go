@@ -98,10 +98,9 @@ func requestedRetryDelay(ctx context.Context, header, provider string) (time.Dur
 }
 
 type apiStatusError struct {
-	provider       string
-	status         int
-	attempts       int
-	consecutive500 bool
+	provider string
+	status   int
+	attempts int
 }
 
 func (e *apiStatusError) Error() string {
@@ -109,9 +108,10 @@ func (e *apiStatusError) Error() string {
 }
 
 // Retry only this request. In particular, a failed pagination page does not
-// restart discovery or replay pages that have already succeeded.
-func apiDo(ctx context.Context, client *http.Client, req *http.Request, provider string, recursiveGroup ...bool) (*http.Response, error) {
-	previous500 := false
+// restart discovery or replay pages that have already succeeded. stopRetry may
+// end retries after a temporary failure; status zero denotes a transport failure.
+func apiDo(ctx context.Context, client *http.Client, req *http.Request, provider string, stopRetry func(previousStatus, status int) bool) (*http.Response, error) {
+	previousStatus := 0
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		resp, err := client.Do(req)
 		if err == nil && resp.StatusCode == http.StatusOK {
@@ -133,10 +133,13 @@ func apiDo(ctx context.Context, client *http.Client, req *http.Request, provider
 		if err == nil && !temporaryAPIStatus(resp, provider) {
 			return resp, nil
 		}
-		current500 := err == nil && resp.StatusCode == http.StatusInternalServerError
-		pair500 := len(recursiveGroup) > 0 && recursiveGroup[0] && previous500 && current500
-		previous500 = current500
-		if pair500 {
+		status := 0
+		if err == nil {
+			status = resp.StatusCode
+		}
+		stop := status != 0 && stopRetry != nil && stopRetry(previousStatus, status)
+		previousStatus = status
+		if stop {
 			resp.Body.Close()
 			if ctx.Err() != nil {
 				return nil, fmt.Errorf("%s API retry canceled", provider)
@@ -144,7 +147,7 @@ func apiDo(ctx context.Context, client *http.Client, req *http.Request, provider
 			if _, err := requestedRetryDelay(ctx, resp.Header.Get("Retry-After"), provider); err != nil {
 				return nil, err
 			}
-			return nil, &apiStatusError{provider: provider, status: resp.StatusCode, attempts: attempt, consecutive500: true}
+			return nil, &apiStatusError{provider: provider, status: resp.StatusCode, attempts: attempt}
 		}
 		if attempt == maxAttempts {
 			if resp != nil {

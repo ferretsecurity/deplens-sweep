@@ -67,7 +67,7 @@ func githubGetURL(ctx context.Context, c Connection, rawURL string, value any) (
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	req.Header.Set("Accept", "application/vnd.github+json")
 	client := apiClient()
-	resp, err := apiDo(ctx, client, req, "GitHub")
+	resp, err := apiDo(ctx, client, req, "GitHub", nil)
 	if err != nil {
 		return nil, err
 	}
