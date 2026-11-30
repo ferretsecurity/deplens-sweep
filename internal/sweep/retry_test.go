@@ -39,7 +39,7 @@ func TestAPIRetryAfterSecondsAndDates(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					resp, err := apiDo(t.Context(), client, req, "GitLab")
+					resp, err := apiDo(t.Context(), client, req, "GitLab", nil)
 					if seconds == 121 {
 						if err == nil || !strings.Contains(err.Error(), "120-second limit") || calls != 1 || time.Since(started) != 0 {
 							t.Fatalf("excessive delay: calls=%d elapsed=%s error=%v", calls, time.Since(started), err)
@@ -95,7 +95,7 @@ func TestAPIRetryAfterRespectsDeadlineAndCancellation(t *testing.T) {
 					t.Fatal(err)
 				}
 				started := time.Now()
-				_, err = apiDo(ctx, client, req, "GitLab")
+				_, err = apiDo(ctx, client, req, "GitLab", nil)
 				wantError := "retry delay exceeds remaining timeout"
 				wantElapsed := time.Duration(0)
 				if cancelDuringWait {

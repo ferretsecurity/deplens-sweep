@@ -42,18 +42,18 @@ type gitlabProject struct {
 }
 
 func gitlabGet(ctx context.Context, c Connection, path string, value any) error {
-	_, err := gitlabGetURL(ctx, c, c.ServerURL+"/api/v4/"+path, value)
+	_, err := gitlabGetURL(ctx, c, c.ServerURL+"/api/v4/"+path, value, nil)
 	return err
 }
 
-func gitlabGetURL(ctx context.Context, c Connection, rawURL string, value any, recursiveGroup ...bool) (http.Header, error) {
+func gitlabGetURL(ctx context.Context, c Connection, rawURL string, value any, stopRetry func(previousStatus, status int) bool) (http.Header, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return nil, errors.New("invalid GitLab request")
 	}
 	req.Header.Set("PRIVATE-TOKEN", c.token)
 	client := apiClient()
-	resp, err := apiDo(ctx, client, req, "GitLab", recursiveGroup...)
+	resp, err := apiDo(ctx, client, req, "GitLab", stopRetry)
 	if err != nil {
 		return nil, err
 	}
@@ -110,7 +110,7 @@ func gitlabNextPage(current string, header http.Header, c Connection) (string, e
 	return nextURL.String(), nil
 }
 
-func gitlabList[T any](ctx context.Context, c Connection, path string, add func(T)) error {
+func gitlabList[T any](ctx context.Context, c Connection, path string, stopRetry func(previousStatus, status int) bool, add func(T)) error {
 	next := c.ServerURL + "/api/v4/" + path
 	seen := map[string]bool{}
 	for next != "" {
@@ -119,7 +119,7 @@ func gitlabList[T any](ctx context.Context, c Connection, path string, add func(
 		}
 		seen[next] = true
 		var projects []T
-		header, err := gitlabGetURL(ctx, c, next, &projects, strings.HasPrefix(path, "groups/") && strings.Contains(path, "include_subgroups=true"))
+		header, err := gitlabGetURL(ctx, c, next, &projects, stopRetry)
 		if err != nil {
 			return err
 		}
@@ -277,12 +277,17 @@ func discoverGitLab(ctx context.Context, c Connection, switchedToWalk func(strin
 					return nil, false
 				}
 				if c.GitLabGroupDiscovery != "walk" {
-					err := gitlabList(ctx, c, "groups/"+url.PathEscape(group)+"/projects?include_subgroups=true&with_shared=false&per_page=100", listed(append(slices.Clip(order), 0)))
+					consecutive500 := false
+					stopRetry := func(previousStatus, status int) bool {
+						consecutive500 = previousStatus == http.StatusInternalServerError && status == http.StatusInternalServerError
+						return consecutive500
+					}
+					err := gitlabList(ctx, c, "groups/"+url.PathEscape(group)+"/projects?include_subgroups=true&with_shared=false&per_page=100", stopRetry, listed(append(slices.Clip(order), 0)))
 					if err == nil {
 						return nil, false
 					}
 					var status *apiStatusError
-					if c.GitLabGroupDiscovery == "recursive" || ctx.Err() != nil || !errors.As(err, &status) || !status.consecutive500 {
+					if c.GitLabGroupDiscovery == "recursive" || ctx.Err() != nil || !errors.As(err, &status) || !consecutive500 {
 						report(err)
 						return nil, false
 					}
@@ -291,7 +296,7 @@ func discoverGitLab(ctx context.Context, c Connection, switchedToWalk func(strin
 					order = append(slices.Clip(order), 1)
 					groupFailure = afterListed(order)
 				}
-				err := gitlabList(ctx, c, "groups/"+url.PathEscape(group)+"/projects?include_subgroups=false&with_shared=false&per_page=100", listed(order))
+				err := gitlabList(ctx, c, "groups/"+url.PathEscape(group)+"/projects?include_subgroups=false&with_shared=false&per_page=100", nil, listed(order))
 				report(err)
 				if ctx.Err() != nil {
 					if err == nil {
@@ -304,7 +309,7 @@ func discoverGitLab(ctx context.Context, c Connection, switchedToWalk func(strin
 					Path string `json:"full_path"`
 				}
 				var children []string
-				report(gitlabList(ctx, c, "groups/"+url.PathEscape(group)+"/subgroups?per_page=100", func(child subgroup) {
+				report(gitlabList(ctx, c, "groups/"+url.PathEscape(group)+"/subgroups?per_page=100", nil, func(child subgroup) {
 					if child.ID <= 0 || child.Path == "" {
 						report(errors.New("invalid GitLab subgroup identity"))
 						return
@@ -327,7 +332,7 @@ func discoverGitLab(ctx context.Context, c Connection, switchedToWalk func(strin
 	}
 	if c.AllAccessible {
 		order := nextTop()
-		if err := gitlabList(ctx, c, "projects?per_page=100&order_by=id&sort=asc", listed(order)); err != nil {
+		if err := gitlabList(ctx, c, "projects?per_page=100&order_by=id&sort=asc", nil, listed(order)); err != nil {
 			failure(afterListed(order), Repository{Connection: c.Name, Provider: c.Provider, ServerURL: c.ServerURL, Path: "all_accessible"}, err)
 		}
 	}
