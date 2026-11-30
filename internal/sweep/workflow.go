@@ -126,8 +126,7 @@ func processRepositories(ctx context.Context, cfg Config, c Connection, repos <-
 	var queue []Repository
 	open, active := true, 0
 	var failure error
-	var pendingFingerprint string
-	var pendingReuse *Outcome
+	var pending *preparedWork
 	heartbeat := time.NewTicker(30 * time.Second)
 	defer heartbeat.Stop()
 	// Rewriting the whole summary costs time proportional to its size, so saving it
@@ -153,49 +152,28 @@ func processRepositories(ctx context.Context, cfg Config, c Connection, repos <-
 	for open || len(queue) > 0 || active > 0 {
 		if ctx.Err() != nil && len(queue) > 0 {
 			for i, repo := range queue {
-				if i == 0 && pendingReuse != nil {
-					pendingReuse.Review = &ReviewOutcome{Status: "failed", Error: "batch canceled before review started"}
-					batch.Repositories = append(batch.Repositories, *pendingReuse)
-					continue
+				item := preparedWork{result: Outcome{Repository: repo}}
+				if i == 0 && pending != nil {
+					item = *pending
 				}
-				batch.Repositories = append(batch.Repositories, Outcome{Repository: repo, CheckedAt: time.Now().UTC(), Outcome: "unprocessed", Error: "batch canceled before attempt started"})
+				batch.Repositories = append(batch.Repositories, item.blocked(true, ""))
 			}
 			queue = queue[:0]
-			pendingFingerprint = ""
-			pendingReuse = nil
+			pending = nil
 			if failure == nil {
 				failure = errors.New("batch canceled")
 			}
 		}
 		for len(queue) > 0 && active < cfg.Workers && ctx.Err() == nil {
-			repo := queue[0]
-			if repo.Empty {
-				queue = queue[1:]
-				record(Outcome{Repository: repo, CheckedAt: time.Now().UTC(), Outcome: "empty"})
-				continue
+			if pending == nil {
+				item := prepareWork(cfg, queue[0], version)
+				pending = &item
 			}
-			if pendingFingerprint == "" {
-				fingerprint, reused, ok, reuseErr := prepareRepository(cfg, repo, version)
-				if reuseErr != nil {
-					queue = queue[1:]
-					record(Outcome{Repository: repo, CheckedAt: time.Now().UTC(), Outcome: "failed", Error: reuseErr.Error()})
-					continue
-				}
-				if ok {
-					if !cfg.Review {
-						queue = queue[1:]
-						record(reused)
-						continue
-					}
-					if review, valid := reusableReview(cfg, reused); valid {
-						queue = queue[1:]
-						reused.Review = &review
-						record(reused)
-						continue
-					}
-					pendingReuse = &reused
-				}
-				pendingFingerprint = fingerprint
+			if pending.kind == finishedWork {
+				queue = queue[1:]
+				record(pending.result)
+				pending = nil
+				continue
 			}
 			available, spaceErr := cloneSpaceAvailable(work, *cfg.MinFreeBytes)
 			if spaceErr == nil && !available && active > 0 {
@@ -207,30 +185,16 @@ func processRepositories(ctx context.Context, cfg Config, c Connection, repos <-
 					message = spaceErr.Error()
 				}
 				queue = queue[1:]
-				pendingFingerprint = ""
-				if pendingReuse != nil {
-					pendingReuse.Review = &ReviewOutcome{Status: "failed", Error: message}
-					record(*pendingReuse)
-					pendingReuse = nil
-				} else {
-					record(Outcome{Repository: repo, CheckedAt: time.Now().UTC(), Outcome: "unprocessed", Error: message})
-				}
+				record(pending.blocked(false, message))
+				pending = nil
 				continue
 			}
 			queue = queue[1:]
 			active++
-			fingerprint := pendingFingerprint
-			reused := pendingReuse
-			pendingFingerprint = ""
-			pendingReuse = nil
+			item := *pending
+			pending = nil
 			go func() {
-				var outcome Outcome
-				var err error
-				if reused != nil {
-					outcome, err = processReusedReview(ctx, cfg, c, *reused, work, askpass)
-				} else {
-					outcome, err = processRepository(ctx, cfg, c, repo, version, fingerprint, work, askpass)
-				}
+				outcome, err := item.run(ctx, cfg, c, version, work, askpass)
 				completed <- completion{outcome, err}
 			}()
 		}
@@ -264,81 +228,7 @@ func processRepositories(ctx context.Context, cfg Config, c Connection, repos <-
 	}
 	return failure
 }
-func processRepository(ctx context.Context, cfg Config, c Connection, repo Repository, version, fingerprint, work, askpass string) (Outcome, error) {
-	started := time.Now().UTC()
-	result := Outcome{Repository: repo, CheckedAt: started, Outcome: "failed"}
-	ctx, cancel := context.WithTimeout(ctx, cfg.Timeout)
-	defer cancel()
-	ref := filepath.Join(repositoryDir(repo), "attempts", newID())
-	checkout := filepath.Join(work, "checkout-"+newID())
-	meta := Metadata{Repository: repo, ScannerVersion: version, InputFingerprint: fingerprint, Configuration: cfg.Deplens, Scope: Scope{Shallow: true}, StartedAt: started, Outcome: "failed"}
-	cfg.progress("%s: cloning %s", c.Name, repo.Path)
-	err := acquire(ctx, c, repo, checkout, askpass)
-	var output any
-	if err == nil {
-		err = verifyScanner(cfg.Deplens, version)
-	}
-	if err == nil {
-		scanned := time.Now().UTC()
-		meta.ScannedAt = &scanned
-		result.ScannedAt = &scanned
-		cfg.progress("%s: scanning %s with deplens", c.Name, repo.Path)
-		output, err = analyze(ctx, cfg, checkout)
-		if identityErr := verifyScanner(cfg.Deplens, version); identityErr != nil {
-			err = identityErr
-		}
-		if err == nil || errors.Is(err, errIncompleteExtraction) {
-			after, fingerprintErr := inputFingerprint(cfg.Deplens, version)
-			if fingerprintErr != nil || after != fingerprint {
-				err = errors.New("scan configuration changed during analysis")
-			}
-		}
-	}
-	needsReview := cfg.Review && (err == nil || errors.Is(err, errIncompleteExtraction))
-	var cleanupErr error
-	if needsReview {
-		defer os.RemoveAll(checkout)
-	} else {
-		cleanupErr = os.RemoveAll(checkout)
-		if cleanupErr != nil {
-			err = errors.New("cannot remove temporary checkout")
-		}
-	}
-	result.Outcome = "complete"
-	meta.Outcome = "complete"
-	if err != nil {
-		result.Outcome = "failed"
-		meta.Outcome = "failed"
-		result.Error = err.Error()
-		meta.Error = err.Error()
-	}
-	meta.CompletedAt = time.Now().UTC()
-	storageFailure := func(message string) (Outcome, error) {
-		result.Outcome = "failed"
-		result.Error = message
-		return result, errors.New(message)
-	}
-	if saveErr := saveAttempt(ctx, cfg, ref, output, meta); saveErr != nil {
-		return storageFailure(saveErr.Error())
-	}
-	result.Result = filepath.ToSlash(ref)
-	if result.Outcome == "complete" {
-		if saveErr := saveJSON(filepath.Join(cfg.ResultsDir, repositoryDir(repo), "latest.json"), redactValue(result, cfg)); saveErr != nil {
-			return storageFailure("cannot publish complete result")
-		}
-	}
-	if needsReview {
-		performReview(ctx, cfg, checkout, &result)
-		cleanupErr = os.RemoveAll(checkout)
-		if cleanupErr != nil {
-			result.Review = &ReviewOutcome{Status: "failed", Error: "cannot remove temporary review checkout"}
-		}
-	}
-	if cleanupErr != nil {
-		return result, errors.New("cannot remove temporary checkout")
-	}
-	return result, nil
-}
+
 func (cfg Config) progress(format string, args ...any) {
 	message := redactValue(fmt.Sprintf(format, args...), cfg).(string)
 	quoted := strconv.QuoteToGraphic(message)

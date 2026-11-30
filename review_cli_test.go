@@ -180,3 +180,33 @@ func TestReviewProgressGoesToStderr(t *testing.T) {
 	}
 	f.assertNoSecretOrCheckout(progress.Bytes())
 }
+
+func TestDiskBlockedReviewRetryPreservesSavedInventory(t *testing.T) {
+	f := reviewFixture(t)
+	installReviewCLI(t, f, "exit 19\n")
+	out, err := f.run()
+	if err == nil {
+		t.Fatalf("failed reviewer returned success: %s", out)
+	}
+	first := f.summary()["repositories"].([]any)[0].(map[string]any)
+	gitBefore, err := os.ReadFile(filepath.Join(f.dir, "git.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.diskReserve(^uint64(0))
+	installReviewCLI(t, f, reviewSuccess)
+	out, err = f.run()
+	if err == nil {
+		t.Fatalf("blocked review returned success: %s", out)
+	}
+	row := f.summary()["repositories"].([]any)[0].(map[string]any)
+	review := row["review"].(map[string]any)
+	if row["outcome"] != "reused" || row["result"] != first["result"] || review["status"] != "failed" || !strings.Contains(review["error"].(string), "free space") {
+		t.Fatalf("blocked retry lost saved inventory: %#v", row)
+	}
+	gitAfter, err := os.ReadFile(filepath.Join(f.dir, "git.log"))
+	if err != nil || !bytes.Equal(gitBefore, gitAfter) {
+		t.Fatalf("blocked review reached git: %v %s", err, gitAfter)
+	}
+	f.assertNoSecretOrCheckout(out)
+}
