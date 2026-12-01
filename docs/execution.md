@@ -48,3 +48,11 @@ A shallow clone reduces Git history. It can still have a large working tree.
 Increasing `workers` increases the number of simultaneous working trees and the
 scanner processes consuming memory and CPU. Choose the worker count for the
 available machine capacity.
+
+Sweep resolves and verifies the default-branch commit even if the branch moves
+during cloning. Clones skip submodules and Git LFS content. Select a submodule's
+repository separately to scan it.
+
+For recurring runs, invoke the CLI through your scheduler. Progress goes to
+stderr, including finished, active, and queued counts every 30 seconds during
+longer runs. Redirect stdout to save the final JSON summary.

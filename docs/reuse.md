@@ -55,3 +55,37 @@ history directories and `latest.json` do not imply current selection or success.
 Repositories that disappear or leave the selection keep their histories. A later
 selection can reuse a matching retained result. A failed current attempt stays a
 failed outcome even if a complete older inventory exists for other inputs.
+
+## Read a batch summary
+
+The summary starts as `running` and finishes as `complete` or `incomplete`. It
+records selections, discovery status, counts, and outcomes for this invocation.
+
+| Repository outcome | Meaning |
+| --- | --- |
+| `complete` | Sweep saved a new complete inventory. |
+| `reused` | A retained complete inventory matches the current inputs. |
+| `empty` | The provider confirmed the repository was empty. Sweep skipped cloning and scanning. |
+| `failed` | Discovery or processing failed. Inspect the error and any saved artifacts. |
+| `unprocessed` | The repository was selected but work could not start. |
+
+Failed checks, invalid scanner output, and process failures prevent reuse.
+Skipped checks and policy findings alone still allow a complete inventory.
+Sweep continues after individual failures and exits nonzero for failed
+repositories, incomplete discovery, unfinished work, or an error saving results.
+
+```text
+results/
+  batches/<batch-id>.json
+  connections/<connection-name>/<repository-key>/
+    latest.json
+    attempts/<attempt-id>/
+      scan.json
+      metadata.json
+```
+
+DepLens records the absolute temporary checkout root in its output. Sweep
+removes the checkout after the attempt, so use the repository and revision in
+`metadata.json` to locate source files. Sweep keeps saved history until you
+remove it. Vulnerability analysis and comparisons between inventories are
+outside the CLI's scope. All results are stored as files.
