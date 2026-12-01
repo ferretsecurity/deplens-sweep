@@ -57,3 +57,27 @@ independent connections from processing. The combined batch reports the failures
 and exits with nonzero status. Successful inventories remain saved and reusable
 on later runs. A failure to persist shared results or clean up work can stop the
 batch because further processing may no longer be safe.
+
+## Paths and scanner settings
+
+Relative paths resolve from the YAML file's directory. A bare executable name
+is looked up on PATH and defaults to `deplens`. Set `temp_dir` to choose a
+checkout location. The following example shows the shared scanner options.
+Uncomment the options you need:
+
+```yaml
+temp_dir: ./checkouts
+deplens:
+  executable: deplens
+  # rules: ./rules.yaml
+  # extend_rules: [./extra-rules.yaml]
+  # ignore: [.git, node_modules, .venv, venv, vendor, .tox, .mypy_cache, .pytest_cache]
+  # disable_rules: [go-mod]
+  # disable_checks: [go-sum-missing]
+  # exclude_presets: [snyk]
+```
+
+Use HTTPS for hosting servers. HTTP is available for local fixtures. HTTPS
+clone URLs must match the configured server and contain no credentials.
+Sweep sends tokens through API headers and Git's askpass environment and
+redacts known tokens from saved JSON and command output.

@@ -129,9 +129,8 @@ count as an empty listing.
 
 A batch describes only its current selected projects and outcomes. Existing
 histories survive when projects are excluded, deleted, or no longer returned.
-Selected projects use the same default-branch resolution, shallow acquisition,
-scan configuration, result persistence, reuse, and cleanup described in the
-[README](../README.md).
+See [workers and deadlines](execution.md) for checkout behavior and
+[inventory history and reuse](reuse.md) for saved results.
 
 API behavior follows GitLab's [Groups API](https://docs.gitlab.com/api/groups/),
 [Projects API](https://docs.gitlab.com/api/projects/), and

@@ -102,9 +102,7 @@ for organization and authenticated-user repository visibility.
 
 The CLI resolves the default branch commit before cloning and checks out that
 exact commit, including if the branch advances during acquisition. It uses a
-shallow clone and omits submodule and Git LFS content. Scan configuration,
-history, metadata, batch outcomes, and cleanup follow the workflow described in
-the [README](../README.md).
+shallow clone and omits submodule and Git LFS content. See [inventory history and reuse](reuse.md) for batch outcomes and saved metadata.
 
 A repository lookup must succeed before emptiness can be considered. A commit
 lookup returning HTTP 409 with the structured message `Git Repository is empty.`
